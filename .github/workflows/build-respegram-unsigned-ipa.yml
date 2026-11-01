@@ -183,16 +183,13 @@ jobs:
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
 
-          # The bundled fake-codesigning profiles expire over time. Refresh them
-          # from the latest upstream branch so an old pinned commit still builds.
-          LATEST_PROFILE_REF="origin/master"
-          if ! git -C "$SOURCE_DIR" rev-parse --verify "$LATEST_PROFILE_REF" >/dev/null 2>&1; then
-            LATEST_PROFILE_REF="origin/main"
-          fi
-          for profile in Telegram Intents NotificationContent NotificationService Share WatchApp WatchExtension Widget BroadcastUpload; do
-            git -C "$SOURCE_DIR" show "$LATEST_PROFILE_REF:build-system/fake-codesigning/profiles/${profile}.mobileprovision" \
-              > "$SOURCE_DIR/build-system/fake-codesigning/profiles/${profile}.mobileprovision"
-          done
+          # The bundled fake-codesigning profiles expired on 2026-10-30 and
+          # upstream has not refreshed them, so Bazel aborts the build with
+          # "provisioning profile ExpirationDate (...) is in the past" on any
+          # pinned revision. Pull the newest copies from the upstream branch and
+          # push their expiry out to 2036 in place; see scripts/refresh_profiles.py
+          # for why a byte-level edit keeps the CMS container valid.
+          python3 "$GITHUB_WORKSPACE/scripts/refresh_profiles.py" "$SOURCE_DIR"
 
           # dSYM generation used to be stripped out here to save build time, on
           # the reasoning that an unsigned sideload build has no use for symbol
