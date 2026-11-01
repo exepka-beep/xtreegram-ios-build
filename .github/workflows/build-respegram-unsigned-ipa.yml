@@ -186,10 +186,11 @@ jobs:
           # The bundled fake-codesigning profiles expired on 2026-10-30 and
           # upstream has not refreshed them, so Bazel aborts the build with
           # "provisioning profile ExpirationDate (...) is in the past" on any
-          # pinned revision. Push the expiry out to 2036 in place; the profile
-          # contents themselves must stay the ones this revision ships with.
-          # See scripts/refresh_profiles.py.
-          python3 "$GITHUB_WORKSPACE/scripts/refresh_profiles.py" "$SOURCE_DIR"
+          # pinned revision. Push the expiry out to 2036 and re-sign with the
+          # repository's own self-signed identity -- Make.py verifies the CMS
+          # signature on every build, so a plain byte edit is not enough.
+          # See scripts/resign_profiles.py.
+          python3 "$GITHUB_WORKSPACE/scripts/resign_profiles.py" "$SOURCE_DIR"
 
           # dSYM generation used to be stripped out here to save build time, on
           # the reasoning that an unsigned sideload build has no use for symbol
