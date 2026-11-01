@@ -14,11 +14,12 @@ The pinned upstream revision therefore stops building on a fixed date even
 though nothing in the code changed. Pulling the newest copy from the upstream
 branch only helps when upstream refreshed them (as of 2026-11-01 it has not).
 
-This script does two things, in order:
+This script rewrites the year of every ``ExpirationDate`` to 2036, in place.
 
-1. Refresh every profile from the newest upstream branch, so we at least get
-   whatever upstream last committed.
-2. Rewrite the year of every ``ExpirationDate`` to 2036, in place.
+It deliberately does NOT pull newer copies from the upstream branch. Doing that
+was tried and breaks the build: master's profiles carry a different team/UUID
+set than the pinned revision, and Make.py aborts while validating them against
+the bundled certificates. The pinned profiles only need their date moved.
 
 Step 2 edits bytes rather than re-signing the CMS container: the date string
 keeps its exact length, so every ASN.1 length prefix stays valid and the file
@@ -71,19 +72,10 @@ def main():
     if not profiles_dir.is_dir():
         raise SystemExit("profiles dir not found: %s" % profiles_dir)
 
-    ref = newest_ref(source_dir)
+    ref = None
     refreshed = 0
     for name in PROFILES:
         target = profiles_dir / ("%s.mobileprovision" % name)
-        if ref is not None:
-            show = subprocess.run(
-                ["git", "-C", str(source_dir), "show",
-                 "%s:build-system/fake-codesigning/profiles/%s.mobileprovision" % (ref, name)],
-                capture_output=True,
-            )
-            if show.returncode == 0 and show.stdout:
-                target.write_bytes(show.stdout)
-                refreshed += 1
         if not target.is_file():
             raise SystemExit("missing profile: %s" % target)
 
@@ -108,7 +100,7 @@ def main():
         current = DATE_RE.findall(target.read_bytes())
         print("%-34s expiry now %s" % (target.name, current[0][1].decode() + current[0][2].decode()))
 
-    print("refreshed %d profile(s) from %s, rewrote %d expiry date(s)" % (refreshed, ref, bumped))
+    print("rewrote %d expiry date(s) in %s" % (bumped, profiles_dir))
 
 
 if __name__ == "__main__":
