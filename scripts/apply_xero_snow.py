@@ -98,7 +98,12 @@ private func xeroInstallSnowfall(on window: UIWindow) {
 """ % SNOW_PNG_BASE64
 
 ANCHOR = "        self.window?.makeKeyAndVisible()\n"
-INSTALL = ANCHOR + "        xeroInstallSnowfall(on: window)\n"
+INSTALL = (
+    ANCHOR
+    + "        if let window = self.window {\n"
+    + "            xeroInstallSnowfall(on: window)\n"
+    + "        }\n"
+)
 
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
