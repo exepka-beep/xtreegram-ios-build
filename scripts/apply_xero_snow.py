@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Add XeroGram's falling snowflakes plus a Settings screen to Telegram-iOS.
 
-The overlay is a transparent UIView installed on the application window. It
-seeds flakes across the *whole* screen (not one emitter point in a corner),
-follows rotation and never intercepts touches.
+The overlay is a transparent borderless UIWindow at a high windowLevel, so it
+sits above Telegram's Display/Metal content instead of below it. It seeds
+flakes across the *whole* screen (not an emitter point in a corner), follows
+the active windowScene and rotation, and never intercepts touches.
 
 The Settings row lives in PeerInfoSettingsItems.swift -- the same module that
 builds Settings -- because Swift cannot see internal types across Bazel modules.
@@ -19,9 +20,9 @@ SETTINGS_ITEMS = ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScree
 
 MARKER = "XeroGram: snowfall overlay"
 
-INSTALL_ANCHOR = "        self.nativeWindow = window\n"
-INSTALL_NEW = """        self.nativeWindow = window
-        XeroSnowfall.shared.install(in: window)
+INSTALL_ANCHOR = "        self.window?.makeKeyAndVisible()\n"
+INSTALL_NEW = """        self.window?.makeKeyAndVisible()
+        XeroSnowfall.shared.install(in: self.window)
 """
 
 ROW_ANCHOR = '''    items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_SavedMessages, icon: PresentationResourcesSettings.savedMessages, action: {
@@ -168,15 +169,39 @@ private final class XeroSnowfallView: UIView {
     }
 }
 
+private final class XeroSnowfallWindow: UIWindow {
+    // The snowflake overlay must never intercept touches meant for the app.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        return nil
+    }
+}
+
 final class XeroSnowfall: NSObject {
     static let shared = XeroSnowfall()
-    private var overlay: XeroSnowfallView?
+    private var overlayWindow: XeroSnowfallWindow?
+    private var overlayView: XeroSnowfallView?
 
-    func install(in window: UIWindow) {
-        guard self.overlay == nil else { return }
-        let view = XeroSnowfallView(frame: window.bounds)
-        window.addSubview(view)
-        self.overlay = view
+    func install(in window: UIWindow?) {
+        guard self.overlayWindow == nil else { return }
+        let scene = window?.windowScene
+        let overlay = XeroSnowfallWindow(frame: window?.bounds ?? UIScreen.main.bounds)
+        overlay.windowScene = scene
+        overlay.windowLevel = UIWindow.Level.alert + 1
+        overlay.backgroundColor = .clear
+        overlay.isOpaque = false
+        overlay.isUserInteractionEnabled = false
+        let view = XeroSnowfallView(frame: overlay.bounds)
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.rootViewController = {
+            let controller = UIViewController()
+            controller.view.backgroundColor = .clear
+            controller.view.isUserInteractionEnabled = false
+            controller.view.addSubview(view)
+            return controller
+        }()
+        overlay.isHidden = false
+        self.overlayWindow = overlay
+        self.overlayView = view
     }
 }
 '''
