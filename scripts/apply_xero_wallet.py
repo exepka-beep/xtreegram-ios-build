@@ -20,6 +20,7 @@ import sys
 ROOT = pathlib.Path(sys.argv[1])
 WC = ROOT / "submodules/WalletContext/Sources/WalletContext.swift"
 WCI = ROOT / "submodules/WalletContext/Sources/WalletContextImpl.swift"
+WO = ROOT / "submodules/WalletContext/Sources/WalletOperations.swift"
 WT = ROOT / "submodules/WalletContext/Sources/WalletTransfers.swift"
 
 
@@ -51,6 +52,19 @@ def main() -> None:
         "WalletContextImpl.canSign",
     )
     WCI.write_text(wci, encoding="utf-8")
+
+    # WalletOperations.installRuntimeActivation builds the runtime WalletInfo
+    # used after wallet creation/import/backup. It must agree with
+    # WalletContextImpl.activateWallet, otherwise canSign flips back to false
+    # and every send guard rejects the custodial wallet.
+    wo = WO.read_text(encoding="utf-8")
+    wo = replace_once(
+        wo,
+        "            canSign: activation.canSign\n",
+        "            canSign: WalletContext.xerogramCustodial || activation.canSign\n",
+        "WalletOperations.canSign",
+    )
+    WO.write_text(wo, encoding="utf-8")
 
     wt = WT.read_text(encoding="utf-8")
     init_anchor = (
