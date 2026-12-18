@@ -386,12 +386,24 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v13.3-xero-build${{ env.BUILD_NUMBER }}"
-          gh release create "$TAG" \
-            "${{ runner.temp }}/artifacts/XeroGram-unsigned.ipa" \
-            --title "XeroGram 13.3 (Profile v2) build ${{ env.BUILD_NUMBER }}" \
-            --notes "Unsigned arm64 IPA. Profile v2 from Telegram iOS 13.3, XeroGram branding, snowfall, custodial GRAM transfers. Sideload with Sideloadly/AltStore." \
-            --verify-tag || gh release upload "$TAG" \
-            "${{ runner.temp }}/artifacts/XeroGram-unsigned.ipa" --clobber
+          IPA="${{ runner.temp }}/artifacts/XeroGram-unsigned.ipa"
+          DSYM="${{ runner.temp }}/artifacts/Telegram.DSYMs.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            if [[ -f "$DSYM" ]]; then
+              gh release upload "$TAG" "$DSYM" --clobber
+            fi
+          else
+            # No --verify-tag: gh creates the tag itself when it is missing.
+            ARGS=(
+              --title "XeroGram 13.3 (Profile v2) build ${{ env.BUILD_NUMBER }}"
+              --notes "Unsigned arm64 IPA. Profile v2 from Telegram iOS 13.3, XeroGram branding, snowfall, custodial GRAM transfers. Sideload with Sideloadly/AltStore."
+            )
+            if [[ -f "$DSYM" ]]; then
+              ARGS+=("$DSYM")
+            fi
+            gh release create "$TAG" "$IPA" "${ARGS[@]}"
+          fi
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
