@@ -1,109 +1,317 @@
 #!/usr/bin/env python3
-"""Add XeroGram's falling snowflakes to the iOS window.
+"""Add XeroGram's falling snowflakes plus a Settings screen to Telegram-iOS.
 
-A tiny CAEmitterLayer is installed on the app window after it becomes visible.
-It is view-based rather than a bare layer so its emitter line follows rotation.
-The snowflake texture is an embedded 16x16 PNG: no bundle asset, no ImageIO
-probe at startup (the same path that produced the white-screen crash in older
-sideload builds).
+The overlay is a transparent UIView installed on the application window. It
+seeds flakes across the *whole* screen (not one emitter point in a corner),
+follows rotation and never intercepts touches.
+
+The Settings row lives in PeerInfoSettingsItems.swift -- the same module that
+builds Settings -- because Swift cannot see internal types across Bazel modules.
+Both files are already compiled, so no BUILD changes are needed.
 """
 
 import pathlib
 import sys
 
 ROOT = pathlib.Path(sys.argv[1])
-TARGET = ROOT / "submodules/TelegramUI/Sources/AppDelegate.swift"
+APP_DELEGATE = ROOT / "submodules/TelegramUI/Sources/AppDelegate.swift"
+SETTINGS_ITEMS = ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift"
 
-SNOW_PNG_BASE64 = (
-    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAx0lEQVR42q2TIQ6EMBREm1QgEAgsBoupWY2v4QA4FA7HEbAcAs8JuAIH2VuwQ/KabFjUFvHMMDMtv605jsPcYEUqMkjRfrx3wVyUohIOKrT8WvQdTkRBoBZeNODRHJ7kWmD58MLcil4M0KN5PEXYSSjIaT8NnRjFJGaY0Do8jowJq5dsscV4hhaxwoI24qnJWMOEK5p7VjsDm9hhQ5vweDKp4ZgcwxpYaSX4hh1txtOQyR4piP6F6CFGH+MjFyn6Kj/ymP56zh9liD+iDzksugAAAABJRU5ErkJggg=="
-)
+MARKER = "XeroGram: snowfall overlay"
 
-CLASS_DECL = "@objc(AppDelegate) class AppDelegate: UIResponder, UIApplicationDelegate"
+INSTALL_ANCHOR = "        self.nativeWindow = window\n"
+INSTALL_NEW = """        self.nativeWindow = window
+        XeroSnowfall.shared.install(in: window)
+"""
 
-SNOW_CODE = """private final class XeroSnowfallView: UIView {
-    override class var layerClass: AnyClass {
-        return CAEmitterLayer.self
+ROW_ANCHOR = '''    items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_SavedMessages, icon: PresentationResourcesSettings.savedMessages, action: {
+        interaction.openSettings(.savedMessages)
+    }))
+'''
+ROW_NEW = ROW_ANCHOR + '''    items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 9001, text: "❄️ Снежинки", icon: PresentationResourcesSettings.appearance, action: {
+        context.sharedContext.mainWindow?.present(XeroSnowfallSettingsController(navigationBarPresentationData: nil), on: .root)
+    }))
+'''
+
+# AppDelegate.swift (TelegramUI module): overlay + singleton.
+OVERLAY_SOURCE = '''
+// XeroGram: snowfall overlay, drawn inside the application window.
+private final class XeroSnowfallView: UIView {
+    private struct Flake {
+        var x: CGFloat
+        var y: CGFloat
+        var radius: CGFloat
+        var speed: CGFloat
+        var drift: CGFloat
+        var phase: CGFloat
+        var alpha: CGFloat
     }
 
-    private var emitter: CAEmitterLayer {
-        return self.layer as! CAEmitterLayer
-    }
+    private var flakes: [Flake] = []
+    private var displayLink: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval = 0
+    private var sizeScale: CGFloat = 1.0
+    private var speedScale: CGFloat = 1.0
+    private var targetCount: Int = 80
+    private var wind: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         self.isUserInteractionEnabled = false
+        self.isOpaque = false
         self.backgroundColor = .clear
-        self.configure()
+        self.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        self.reload()
+        NotificationCenter.default.addObserver(self, selector: #selector(self.reload), name: NSNotification.Name("XeroSnowfallChanged"), object: nil)
+        let link = CADisplayLink(target: self, selector: #selector(self.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.displayLink = link
     }
 
     required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        self.isUserInteractionEnabled = false
-        self.backgroundColor = .clear
-        self.configure()
+        fatalError("init(coder:) has not been implemented")
     }
 
-    private func configure() {
-        guard let data = Data(base64Encoded: "%s"),
-              let texture = UIImage(data: data)?.cgImage else {
+    deinit {
+        self.displayLink?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func reload() {
+        let defaults = UserDefaults.standard
+        let enabled = defaults.object(forKey: "xero_snow_enabled") as? Bool ?? true
+        let size = defaults.object(forKey: "xero_snow_size") as? Double ?? 0.45
+        let speed = defaults.object(forKey: "xero_snow_speed") as? Double ?? 0.35
+        let density = defaults.object(forKey: "xero_snow_density") as? Double ?? 0.50
+        let windValue = defaults.object(forKey: "xero_snow_wind") as? Double ?? 0.30
+        self.sizeScale = 0.6 + CGFloat(size) * 1.4
+        self.speedScale = 0.5 + CGFloat(speed) * 1.5
+        self.wind = (CGFloat(windValue) - 0.5) * 70.0
+        self.targetCount = enabled ? Int(24 + density * 196) : 0
+        if self.flakes.count > self.targetCount {
+            self.flakes.removeLast(self.flakes.count - self.targetCount)
+        }
+        while self.flakes.count < self.targetCount {
+            let radius = (1.2 + CGFloat.random(in: 0 ... 2.2)) * self.sizeScale
+            self.flakes.append(Flake(
+                x: CGFloat.random(in: 0 ... max(1, self.bounds.width)),
+                y: CGFloat.random(in: -self.bounds.height ... 0),
+                radius: radius,
+                speed: (28 + CGFloat.random(in: 0 ... 70)) * self.speedScale,
+                drift: 0.6 + CGFloat.random(in: 0 ... 0.8),
+                phase: CGFloat.random(in: 0 ... 6.28),
+                alpha: 0.35 + CGFloat.random(in: 0 ... 0.45)
+            ))
+        }
+        self.isHidden = !enabled
+        self.setNeedsDisplay()
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        if self.isHidden { return }
+        if self.lastTimestamp == 0 {
+            self.lastTimestamp = link.timestamp
             return
         }
-        let cell = CAEmitterCell()
-        cell.name = "xero-snowflake"
-        cell.contents = texture
-        cell.birthRate = 18
-        cell.lifetime = 14
-        cell.lifetimeRange = 3
-        cell.velocity = 45
-        cell.velocityRange = 22
-        cell.yAcceleration = 7
-        cell.emissionLongitude = .pi / 2
-        cell.emissionRange = 0.45
-        cell.scale = 0.45
-        cell.scaleRange = 0.35
-        cell.alphaRange = 0.35
-        cell.alphaSpeed = -0.045
-        cell.spin = 1.2
-        cell.spinRange = 2.4
-
-        let emitter = self.emitter
-        emitter.name = "xero-snowfall"
-        emitter.renderMode = .additive
-        emitter.emitterShape = .line
-        emitter.emitterCells = [cell]
-        self.layoutSnowfall()
+        var dt = CGFloat(link.timestamp - self.lastTimestamp)
+        self.lastTimestamp = link.timestamp
+        if dt > 0.1 { dt = 1.0 / 60.0 }
+        let w = self.bounds.width
+        let h = self.bounds.height
+        for i in self.flakes.indices {
+            self.flakes[i].phase += dt * 1.4
+            self.flakes[i].y += self.flakes[i].speed * dt
+            self.flakes[i].x += (self.wind * self.flakes[i].drift + sin(self.flakes[i].phase) * 8) * dt
+            if self.flakes[i].y - self.flakes[i].radius > h {
+                self.flakes[i].y = -self.flakes[i].radius * 2
+                self.flakes[i].x = CGFloat.random(in: 0 ... max(1, w))
+            }
+            if self.flakes[i].x < -20 { self.flakes[i].x = w + 20 }
+            if self.flakes[i].x > w + 20 { self.flakes[i].x = -20 }
+        }
+        self.setNeedsDisplay()
     }
+
+    private var lastLayoutSize: CGSize = .zero
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        self.layoutSnowfall()
+        // The window can still be zero-sized when the overlay is installed, so
+        // all flakes would be seeded at (0, 0). Re-seed across the full screen
+        // as soon as real bounds arrive (or the device rotates).
+        let size = self.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        if size.width != self.lastLayoutSize.width || size.height != self.lastLayoutSize.height {
+            self.lastLayoutSize = size
+            self.flakes.removeAll()
+            self.reload()
+        }
     }
 
-    private func layoutSnowfall() {
-        self.emitter.frame = self.bounds
-        self.emitter.emitterPosition = CGPoint(x: self.bounds.midX, y: -20)
-        self.emitter.emitterSize = CGSize(width: self.bounds.width, height: 1)
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.clear(rect)
+        let color: UIColor
+        if #available(iOS 13.0, *) {
+            color = self.traitCollection.userInterfaceStyle == .dark
+                ? UIColor.white
+                : UIColor(red: 0.56, green: 0.72, blue: 0.87, alpha: 1.0)
+        } else {
+            color = UIColor(red: 0.56, green: 0.72, blue: 0.87, alpha: 1.0)
+        }
+        context.setFillColor(color.cgColor)
+        for flake in self.flakes {
+            context.setAlpha(flake.alpha)
+            context.fillEllipse(in: CGRect(x: flake.x - flake.radius, y: flake.y - flake.radius,
+                                           width: flake.radius * 2, height: flake.radius * 2))
+        }
     }
 }
 
-private func xeroInstallSnowfall(on window: UIWindow) {
-    guard !window.subviews.contains(where: { $0 is XeroSnowfallView }) else {
-        return
+final class XeroSnowfall: NSObject {
+    static let shared = XeroSnowfall()
+    private var overlay: XeroSnowfallView?
+
+    func install(in window: UIWindow) {
+        guard self.overlay == nil else { return }
+        let view = XeroSnowfallView(frame: window.bounds)
+        window.addSubview(view)
+        self.overlay = view
     }
-    let snow = XeroSnowfallView(frame: window.bounds)
-    snow.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    window.addSubview(snow)
+}
+'''
+
+# PeerInfoSettingsItems.swift (PeerInfoScreen module): the Settings screen.
+SETTINGS_SOURCE = '''
+// XeroGram: snowfall settings controller. Defined in this module so the
+// Settings row can construct it (Swift cannot see internal types across modules).
+final class XeroSnowfallSettingsController: ViewController {
+    private let stack = UIStackView()
+
+    override init(navigationBarPresentationData: NavigationBarPresentationData?) {
+        super.init(navigationBarPresentationData: navigationBarPresentationData)
+        self.title = "Снежинки"
+        self.navigationItem.title = "Снежинки"
+    }
+
+    required init(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func displayNodeDidLoad() {
+        super.displayNodeDidLoad()
+        self.stack.axis = .vertical
+        self.stack.spacing = 18
+        self.stack.translatesAutoresizingMaskIntoConstraints = false
+        self.displayNode.view.addSubview(self.stack)
+        NSLayoutConstraint.activate([
+            self.stack.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor, constant: 20),
+            self.stack.trailingAnchor.constraint(equalTo: self.displayNode.view.trailingAnchor, constant: -20),
+            self.stack.topAnchor.constraint(equalTo: self.displayNode.view.topAnchor, constant: 76)
+        ])
+
+        self.stack.addArrangedSubview(self.makeSwitchRow(title: "Включить снежинки", key: "xero_snow_enabled", initial: true) { value in
+            UserDefaults.standard.set(value, forKey: "xero_snow_enabled")
+        })
+        self.stack.addArrangedSubview(self.makeSliderRow(title: "Размер", key: "xero_snow_size", initial: 0.45))
+        self.stack.addArrangedSubview(self.makeSliderRow(title: "Скорость", key: "xero_snow_speed", initial: 0.35))
+        self.stack.addArrangedSubview(self.makeSliderRow(title: "Количество", key: "xero_snow_density", initial: 0.50))
+        self.stack.addArrangedSubview(self.makeSliderRow(title: "Ветер", key: "xero_snow_wind", initial: 0.30))
+
+        let hint = UILabel()
+        hint.text = "Снег рисуется только внутри приложения и не перехватывает нажатия."
+        hint.numberOfLines = 0
+        hint.font = .systemFont(ofSize: 13)
+        hint.textColor = .secondaryLabel
+        self.stack.addArrangedSubview(hint)
+
+        let done = UIButton(type: .system)
+        done.setTitle("Готово", for: .normal)
+        done.addTarget(self, action: #selector(self.close), for: .touchUpInside)
+        self.stack.addArrangedSubview(done)
+    }
+
+    private func makeSwitchRow(title: String, key: String, initial: Bool, _ changed: @escaping (Bool) -> Void) -> UIView {
+        let row = UIView()
+        row.backgroundColor = .secondarySystemBackground
+        row.layer.cornerRadius = 10
+        let label = UILabel()
+        label.text = title
+        label.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(label)
+        let control = UISwitch()
+        control.isOn = UserDefaults.standard.object(forKey: key) as? Bool ?? initial
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.addValueChangedTarget { source in
+            guard let toggle = source as? UISwitch else { return }
+            changed(toggle.isOn)
+            NotificationCenter.default.post(name: NSNotification.Name("XeroSnowfallChanged"), object: nil)
+        }
+        row.addSubview(control)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            control.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+            control.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            row.heightAnchor.constraint(equalToConstant: 50)
+        ])
+        return row
+    }
+
+    private func makeSliderRow(title: String, key: String, initial: Double) -> UIView {
+        let row = UIView()
+        row.backgroundColor = .secondarySystemBackground
+        row.layer.cornerRadius = 10
+        let label = UILabel()
+        label.text = title
+        label.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(label)
+        let slider = UISlider()
+        slider.value = Float(UserDefaults.standard.object(forKey: key) as? Double ?? initial)
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        slider.addValueChangedTarget { source in
+            guard let slider = source as? UISlider else { return }
+            UserDefaults.standard.set(Double(slider.value), forKey: key)
+            NotificationCenter.default.post(name: NSNotification.Name("XeroSnowfallChanged"), object: nil)
+        }
+        row.addSubview(slider)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: row.topAnchor, constant: 8),
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+            slider.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 4),
+            slider.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+            slider.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+            slider.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -10)
+        ])
+        return row
+    }
+
+    @objc private func close() {
+        self.presentingViewController?.dismiss(animated: true, completion: nil)
+    }
 }
 
-""" % SNOW_PNG_BASE64
+private final class XeroControlTarget: NSObject {
+    private let action: (UIControl) -> Void
+    init(action: @escaping (UIControl) -> Void) {
+        self.action = action
+        super.init()
+    }
+    @objc func handle(_ sender: UIControl) {
+        self.action(sender)
+    }
+}
 
-ANCHOR = "        self.window?.makeKeyAndVisible()\n"
-INSTALL = (
-    ANCHOR
-    + "        if let window = self.window {\n"
-    + "            xeroInstallSnowfall(on: window)\n"
-    + "        }\n"
-)
+private var xeroControlTargets: [NSObject: XeroControlTarget] = [:]
+
+private extension UIControl {
+    func addValueChangedTarget(_ action: @escaping (UIControl) -> Void) {
+        let target = XeroControlTarget(action: action)
+        xeroControlTargets[self] = target
+        self.addTarget(target, action: #selector(XeroControlTarget.handle(_:)), for: .valueChanged)
+    }
+}
+'''
 
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
@@ -114,11 +322,21 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
 
 
 def main() -> None:
-    text = TARGET.read_text(encoding="utf-8")
-    text = replace_once(text, CLASS_DECL, SNOW_CODE + CLASS_DECL, "AppDelegate.snow class")
-    text = replace_once(text, ANCHOR, INSTALL, "AppDelegate.snow install")
-    TARGET.write_text(text, encoding="utf-8")
-    print("xerogram snow: CAEmitterLayer installed on the main window")
+    app = APP_DELEGATE.read_text(encoding="utf-8")
+    if MARKER in app:
+        print("xerogram snow: already patched")
+        return
+    app = replace_once(app, INSTALL_ANCHOR, INSTALL_NEW, "AppDelegate.snow install")
+    class_decl = "@objc(AppDelegate) class AppDelegate: UIResponder, UIApplicationDelegate"
+    app = replace_once(app, class_decl, OVERLAY_SOURCE + "\n" + class_decl, "AppDelegate.snow class")
+    APP_DELEGATE.write_text(app, encoding="utf-8")
+    print("xerogram snow: full-screen overlay installed on application window")
+
+    settings = SETTINGS_ITEMS.read_text(encoding="utf-8")
+    settings = replace_once(settings, ROW_ANCHOR, ROW_NEW, "PeerInfoSettingsItems.snow row")
+    settings = settings + "\n" + SETTINGS_SOURCE
+    SETTINGS_ITEMS.write_text(settings, encoding="utf-8")
+    print("xerogram snow: Settings row + controller added")
 
 
 if __name__ == "__main__":

@@ -301,14 +301,10 @@ jobs:
           new_bundle = os.environ["CUSTOM_BUNDLE_ID"]
           new_scheme = os.environ["CUSTOM_URL_SCHEME"]
 
-          # Put the build number where a human can actually see it. iOS shows
-          # CFBundleDisplayName in Settings, but for the version it only ever
-          # shows CFBundleShortVersionString -- so every build of ours reported
-          # "12.9.2" and there was no way to tell an old install from a new one
-          # before the app was running. That ambiguity cost two rounds of
-          # "did the new build actually get installed?".
-          build_number = os.environ.get("BUILD_NUMBER", "").strip()
-          display_name = ("%s %s" % (app_name, build_number)).strip() if build_number else app_name
+          # Home-screen name: just the brand, no build number. The number used
+          # to be appended here ("XeroGram 947380"), which the user asked to
+          # remove. Build identity stays in CFBundleVersion / release notes.
+          display_name = app_name
 
           def transform(value):
               if isinstance(value, str):
@@ -355,6 +351,11 @@ jobs:
                   plistlib.dump(data, f, sort_keys=False)
 
           PY
+
+          # Replace the stock Telegram icon with the XeroGram logo. Must run
+          # after the plist rewrite above (it also edits Info.plist) and before
+          # slim_ipa.sh / re-zipping.
+          python3 "$GITHUB_WORKSPACE/scripts/replace_xero_icon.py" "$WORK_DIR" "$GITHUB_WORKSPACE/assets/xero-logo.png"
 
           bash "$GITHUB_WORKSPACE/scripts/slim_ipa.sh" "$WORK_DIR"
 
