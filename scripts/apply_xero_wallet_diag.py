@@ -40,7 +40,11 @@ def main() -> None:
     replacement = (
         "    let xeroDiagnosticText: String\n"
         "    if let error {\n"
-        "        xeroDiagnosticText = text + \"\\n\\n[diag: \\(String(describing: error))]\"\n"
+        "        if error == .unavailable {\n"
+        "            xeroDiagnosticText = text + \"\\n\\n[diag: unavailable @ \\(XeroUnavailableTrace.shared.site)]\"\n"
+        "        } else {\n"
+        "            xeroDiagnosticText = text + \"\\n\\n[diag: \\(String(describing: error))]\"\n"
+        "        }\n"
         "    } else {\n"
         "        xeroDiagnosticText = text\n"
         "    }\n"
