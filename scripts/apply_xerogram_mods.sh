@@ -26,6 +26,7 @@ python3 "$SCRIPT_DIR/apply_clouddata_guard.py" "$SOURCE_DIR"
 python3 "$SCRIPT_DIR/apply_siri_guard.py" "$SOURCE_DIR"
 
 # XeroGram-specific features.
+python3 "$SCRIPT_DIR/apply_xero_keychain_fix.py" "$SOURCE_DIR"
 python3 "$SCRIPT_DIR/apply_xero_wallet.py" "$SOURCE_DIR"
 python3 "$SCRIPT_DIR/apply_xero_wallet_fee.py" "$SOURCE_DIR"
 python3 "$SCRIPT_DIR/apply_xero_wallet_trace.py" "$SOURCE_DIR"
