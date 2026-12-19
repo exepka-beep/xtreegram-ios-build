@@ -59,6 +59,13 @@ def main() -> None:
         "}\n"
     )
     text = replace_once(text, anchor, replacement, "walletPresentTransferError")
+
+    phase_anchor = "                guard case let .wallet(info) = state.phase else {\n"
+    phase_replacement = (
+        "                guard case let .wallet(info) = state.phase else {\n"
+        "                    XeroUnavailableTrace.shared.record(file: #fileID, line: #line)\n"
+    )
+    text = replace_once(text, phase_anchor, phase_replacement, "walletSendNoWalletPhase")
     SCREEN.write_text(text, encoding="utf-8")
     print("xerogram wallet: transfer error diagnostics installed")
 
