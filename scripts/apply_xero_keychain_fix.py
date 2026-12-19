@@ -48,7 +48,7 @@ TARGETS = [
         "        return try PasscodeEnvironment.shared.privateAccessGroup()\n"
         "        #endif\n"
         "    }\n",
-        "    static func keychainAccessGroup() throws -> String? {\n"
+        "    static func keychainAccessGroup() -> String? {\n"
         "        // XeroGram: sideloaded IPA has no keychain-access-groups entitlement,\n"
         "        // so all wallet keychain access uses the default group.\n"
         "        return nil\n"
@@ -68,8 +68,6 @@ TARGETS = [
         "walletStorage.baseQueryCaller",
     ),
 ]
-
-MARKER = "XeroGram: sideloaded IPA has no"
 
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
