@@ -32,6 +32,14 @@ TARGETS = [
         "passcodeKeychain.query",
     ),
     (
+        ROOT / "submodules/PasscodeCore/Sources/Passcode.swift",
+        "    func query(_ account: String) throws -> [String: Any] {\n"
+        "        var query: [String: Any] = [\n",
+        "    func query(_ account: String) throws -> [String: Any] {\n"
+        "        let query: [String: Any] = [\n",
+        "passcodeKeychain.letQuery",
+    ),
+    (
         ROOT / "submodules/WalletContext/Sources/WalletSecurity.swift",
         "    static func keychainAccessGroup() throws -> String? {\n"
         "        #if os(macOS)\n"
