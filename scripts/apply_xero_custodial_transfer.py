@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""XeroGram: don't wait for an on-chain seqno on the custodial ledger.
+"""XeroGram: treat the custodial ledger RPC answer as the transfer receipt.
 
-After the first successful transfer the client keeps the submission record in
-`.pending` forever: there is no on-chain seqno to reconcile and no
-"pending:<id>" transaction in wallet.getTransactions. Every later transfer
-then sits in waitForPreviousWalletTransfer() and the UI shows "Processing".
+The telesrv ledger is authoritative and has no on-chain seqno. Two things went
+wrong with the stock Telegram-iOS flow:
 
-The telesrv ledger is authoritative, so skip the chain reconciliation and mark
-the submission consumed as soon as the RPC answer arrives.
+1. waitForPreviousWalletTransfer() waited forever for a previous submission to
+   be reconciled on chain, so every transfer after the first sat at "Processing".
+2. wallet.sendTransfer returns no on-chain `transfer`, so submitTransferData()
+   marked the submission `.submissionUnknown` and the UI showed
+   "The transfer may have been sent. Don't send it again ...".
+
+Fix both, and also neutralize the same status if it was persisted before this
+patch (or restored after a restart).
 """
 
 import pathlib
@@ -15,6 +19,7 @@ import sys
 
 ROOT = pathlib.Path(sys.argv[1])
 WT = ROOT / "submodules/WalletContext/Sources/WalletTransfers.swift"
+SEND_SCREEN = ROOT / "submodules/TelegramUI/Components/Wallet/WalletSendScreen/Sources/WalletSendScreen.swift"
 
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
@@ -24,7 +29,7 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
     return text.replace(old, new, 1)
 
 
-def main() -> None:
+def patch_wallet_transfers() -> None:
     text = WT.read_text(encoding="utf-8")
 
     wait_anchor = (
@@ -44,6 +49,17 @@ def main() -> None:
         text = replace_once(text, wait_anchor, wait_new, "waitForPreviousWalletTransfer.custodial")
         print("xerogram custodial transfer: chain wait skipped")
 
+    # The RPC answer must count as a confirmed receipt, never as "unknown".
+    phase_anchor = (
+        "            phase: self.transferSubmissions.entries[pending.id]?.confirmed == true ? .confirmed : (transfer == nil ? .submissionUnknown : .submitted),\n"
+    )
+    phase_new = (
+        "            phase: WalletContext.xerogramCustodial ? .confirmed : (self.transferSubmissions.entries[pending.id]?.confirmed == true ? .confirmed : (transfer == nil ? .submissionUnknown : .submitted)),\n"
+    )
+    if "WalletContext.xerogramCustodial ? .confirmed : (self.transferSubmissions" not in text:
+        text = replace_once(text, phase_anchor, phase_new, "submitTransferData.custodialPhase")
+        print("xerogram custodial transfer: RPC answer treated as confirmed")
+
     consume_anchor = (
         "        let finalTransaction = accepted.status == .confirmed && candidate?.status == .failed ? nil : candidate\n"
     )
@@ -59,8 +75,60 @@ def main() -> None:
         text = replace_once(text, consume_anchor, consume_new, "submitTransferData.custodialConsume")
         print("xerogram custodial transfer: submission consumed on RPC answer")
 
+    # A pending transfer restored from disk used to become "submissionUnknown".
+    restart_anchor = (
+        "    return acceptedWalletTransferSubmission(\n"
+        "        pending: pending, messageHash: nil, phase: .submissionUnknown, acceptedAt: pending.createdAt\n"
+        "    ) ?? pending\n"
+    )
+    restart_new = (
+        "    if WalletContext.xerogramCustodial {\n"
+        "        return acceptedWalletTransferSubmission(\n"
+        "            pending: pending, messageHash: nil, phase: .confirmed, acceptedAt: pending.createdAt\n"
+        "        ) ?? pending\n"
+        "    }\n"
+        "    return acceptedWalletTransferSubmission(\n"
+        "        pending: pending, messageHash: nil, phase: .submissionUnknown, acceptedAt: pending.createdAt\n"
+        "    ) ?? pending\n"
+    )
+    if "walletPendingTransferAfterRestart().custodial" not in text:
+        text = replace_once(text, restart_anchor, restart_new, "walletPendingTransferAfterRestart.custodial")
+        text = text.replace(
+            "    if WalletContext.xerogramCustodial {\n        return acceptedWalletTransferSubmission(\n",
+            "    // XeroGram: walletPendingTransferAfterRestart().custodial\n"
+            "    if WalletContext.xerogramCustodial {\n        return acceptedWalletTransferSubmission(\n",
+            1,
+        )
+        print("xerogram custodial transfer: restored pending treated as confirmed")
+
     WT.write_text(text, encoding="utf-8")
 
 
+def patch_send_screen() -> None:
+    text = SEND_SCREEN.read_text(encoding="utf-8")
+    anchor = (
+        "            case let .success(pending):\n"
+        "                if pending.status == .submissionUnknown, !self.observationStopped {\n"
+        "                    self.submissionUnknownController = walletPresentSubmissionUnknown(on: presenter, context: self.context, updatedPresentationData: self.updatedPresentationData)\n"
+        "                }\n"
+    )
+    new = (
+        "            case let .success(pending):\n"
+        "                if pending.status == .submissionUnknown, !self.observationStopped {\n"
+        "                    if WalletContext.xerogramCustodial {\n"
+        "                        // XeroGram: the ledger already accepted the transfer.\n"
+        "                        self.dismissSubmissionUnknown()\n"
+        "                    } else {\n"
+        "                        self.submissionUnknownController = walletPresentSubmissionUnknown(on: presenter, context: self.context, updatedPresentationData: self.updatedPresentationData)\n"
+        "                    }\n"
+        "                }\n"
+    )
+    if "XeroGram: the ledger already accepted the transfer" not in text:
+        text = replace_once(text, anchor, new, "presentResultIfReady.custodial")
+        print("xerogram send screen: submissionUnknown warning suppressed")
+    SEND_SCREEN.write_text(text, encoding="utf-8")
+
+
 if __name__ == "__main__":
-    main()
+    patch_wallet_transfers()
+    patch_send_screen()
