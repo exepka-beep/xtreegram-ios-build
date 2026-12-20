@@ -19,6 +19,7 @@ import sys
 
 ROOT = pathlib.Path(sys.argv[1])
 WT = ROOT / "submodules/WalletContext/Sources/WalletTransfers.swift"
+GAS = ROOT / "submodules/WalletContext/Sources/WalletGasless.swift"
 SEND_SCREEN = ROOT / "submodules/TelegramUI/Components/Wallet/WalletSendScreen/Sources/WalletSendScreen.swift"
 
 
@@ -101,7 +102,78 @@ def patch_wallet_transfers() -> None:
         )
         print("xerogram custodial transfer: restored pending treated as confirmed")
 
+    # The stock seqno guard loops forever on staleSequenceNumber for a ledger
+    # wallet: there is no on-chain seqno, so every later send sat at "Processing".
+    stale_anchor = (
+        "            let previous = self.transferSubmissions.current(recordId: preparedData.recordId, walletAddress: walletAddress)\n"
+        "            guard preparedData.data.seqno >= (minimumSeqno ?? 0),\n"
+        "                  previous == nil || (previous!.resolution != .pending && UInt64(preparedData.data.seqno) >= previous!.minimumSeqno) else {\n"
+        "                throw WalletTransferSubmissionError.staleSequenceNumber\n"
+        "            }\n"
+    )
+    stale_new = (
+        "            let previous = self.transferSubmissions.current(recordId: preparedData.recordId, walletAddress: walletAddress)\n"
+        "            if !WalletContext.xerogramCustodial {\n"
+        "                guard preparedData.data.seqno >= (minimumSeqno ?? 0),\n"
+        "                      previous == nil || (previous!.resolution != .pending && UInt64(preparedData.data.seqno) >= previous!.minimumSeqno) else {\n"
+        "                    throw WalletTransferSubmissionError.staleSequenceNumber\n"
+        "                }\n"
+        "            }\n"
+    )
+    if "if !WalletContext.xerogramCustodial {\n                guard preparedData.data.seqno" not in text:
+        text = replace_once(text, stale_anchor, stale_new, "prepareTransferSubmission.custodialNoSeqno")
+        print("xerogram custodial transfer: stale seqno guard skipped")
+
+    # A custodial pending has no transaction hash, so reconciliation never
+    # removes it once the server transaction arrives. Keep it out of the list
+    # from the start: the ledger transaction is the only authoritative row.
+    append_anchor = (
+        "        self.trackWalletTransferResolution(accepted, receivedAt: receivedAt)\n"
+        "        var values = self.currentState.pendingTransfers.filter { $0.id != accepted.id }\n"
+        "        values.append(accepted)\n"
+    )
+    append_new = (
+        "        self.trackWalletTransferResolution(accepted, receivedAt: receivedAt)\n"
+        "        var values = self.currentState.pendingTransfers.filter { $0.id != accepted.id }\n"
+        "        if !WalletContext.xerogramCustodial {\n"
+        "            values.append(accepted)\n"
+        "        }\n"
+    )
+    if "if !WalletContext.xerogramCustodial {\n            values.append(accepted)" not in text:
+        text = replace_once(text, append_anchor, append_new, "submitTransferData.custodialNoPending")
+        print("xerogram custodial transfer: accepted transfer not kept as pending")
+
     WT.write_text(text, encoding="utf-8")
+
+
+def patch_gasless_restore() -> None:
+    text = GAS.read_text(encoding="utf-8")
+    anchor = (
+        "    func restorePendingTransfers(generation: UInt64) async {\n"
+        "        guard !Task.isCancelled, !self.isShutdown, self.activationGeneration == generation else { return }\n"
+    )
+    new = (
+        "    func restorePendingTransfers(generation: UInt64) async {\n"
+        "        guard !Task.isCancelled, !self.isShutdown, self.activationGeneration == generation else { return }\n"
+        "        if WalletContext.xerogramCustodial && !self.currentState.pendingTransfers.isEmpty {\n"
+        "            self.replaceState(\n"
+        "                phase: self.currentState.phase, balance: self.currentState.balance,\n"
+        "                transactions: self.currentState.transactions, pendingTransfers: [],\n"
+        "                activeOperation: self.currentState.activeOperation\n"
+        "            )\n"
+        "            return\n"
+        "        }\n"
+    )
+    if "XeroGram: custodial pending transfers are not restored" not in text:
+        text = replace_once(text, anchor, new, "restorePendingTransfers.custodial")
+        text = text.replace(
+            "        if WalletContext.xerogramCustodial && !self.currentState.pendingTransfers.isEmpty {\n",
+            "        // XeroGram: custodial pending transfers are not restored\n"
+            "        if WalletContext.xerogramCustodial && !self.currentState.pendingTransfers.isEmpty {\n",
+            1,
+        )
+        print("xerogram custodial transfer: stale pending transfers dropped on restart")
+    GAS.write_text(text, encoding="utf-8")
 
 
 def patch_send_screen() -> None:
@@ -131,4 +203,5 @@ def patch_send_screen() -> None:
 
 if __name__ == "__main__":
     patch_wallet_transfers()
+    patch_gasless_restore()
     patch_send_screen()
