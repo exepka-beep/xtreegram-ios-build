@@ -39,7 +39,7 @@ def main() -> None:
         "    static let useWalletTransferApi = true\n"
         "    // XeroGram: the server holds the wallet key, so the client never\n"
         "    // signs a BOC. It posts a JSON intent through wallet.sendTransfer.\n"
-        "    static let xerogramCustodial = true\n",
+        "    public static let xerogramCustodial = true\n",
         "WalletContext.xerogramCustodial",
     )
     WC.write_text(wc, encoding="utf-8")
