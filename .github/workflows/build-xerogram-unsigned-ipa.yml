@@ -77,6 +77,7 @@ jobs:
           # Invoked through bash on purpose: files added over the GitHub contents
           # API land as mode 100644, so the shebang alone is not enough.
           bash "$GITHUB_WORKSPACE/scripts/apply_xerogram_mods.sh" "$RUNNER_TEMP/telegram-ios"
+          python3 "$GITHUB_WORKSPACE/scripts/patch_wallet_nft_ios.py" "$RUNNER_TEMP/telegram-ios"
 
       - name: Bake in the server RSA public key
         run: |
