@@ -1,6 +1,10 @@
+permissions:
+  contents: write
+
 name: Build KiteGrams Unsigned IPA
 
-# Builds an unsigned iOS .ipa of the KiteGrams client from upstream Telegram-iOS.
+# Builds an unsigned iOS .ipa of the KiteGrams client from upstream Telegram-iOS 13.3,
+# the release that introduced Profile v2.
 # The output is intentionally unsigned: it is meant to be signed at install time
 # with a free Apple ID via Sideloadly / AltStore / 3uTools.
 #
@@ -16,22 +20,17 @@ on:
 
 jobs:
   build:
-    # macos-latest is macOS 26 arm64, which matches "macos": "26" in the pinned
-    # upstream versions.json. Its default Xcode (26.6) shares a major version with
-    # the declared 26.2, so the Xcode selection step keeps the image default and
-    # Bazel's resolved SDK stays in sync with xcrun inside the actions.
-    #
-    # Do not pin this back to macos-15: that image's default Xcode is 16.4, whose
-    # Swift rejects the TARGET_OS_* macros this codebase used back then, while its
-    # Xcode 16.2 disagrees with xcrun about the iOS SDK version. The current
-    # upstream compiles cleanly against the current toolchain.
-    runs-on: macos-latest
+    # xcode-27 is the macOS 27 arm64 image. Its default Xcode is 27.1, exactly
+    # what versions.json asks for in Telegram-iOS 13.3, so the selection step
+    # keeps the image default and Bazel's SDK stays in sync with xcrun.
+    # Do not move this back to macos-26: that image tops out at Xcode 26.x and
+    # cannot compile the 13.3 toolchain.
+    runs-on: xcode-27
     timeout-minutes: 720
     env:
-      # Pinned upstream commit (Telegram 12.9.2). The patch in patches/ is written
-      # against exactly this revision; bump both together or the apply step refuses
-      # to run. Verified locally: applies with no fuzz and no offsets.
-      UPSTREAM_REF: 6ad963e5b62d354da79040f388ae2b9132fb17b8
+      # Pinned upstream commit (Telegram 13.3, Profile v2). The KiteGrams scripts
+      # assert their anchors against exactly this revision; bump both together.
+      UPSTREAM_REF: d24ec1290f47
 
       # KiteGrams branding, applied to the built product.
       CUSTOM_APP_NAME: KiteGrams
@@ -60,9 +59,9 @@ jobs:
           path: ${{ runner.temp }}/bazel-disk-cache
           # Keyed on the pinned upstream ref, not on github.sha: every run builds
           # the very same source, so a per-commit key would never restore anything.
-          key: bazel-disk-cache-${{ runner.os }}-${{ env.UPSTREAM_REF }}-v1
+          key: bazel-disk-cache-${{ runner.os }}-${{ env.UPSTREAM_REF }}-kite-profile-v1
           restore-keys: |
-            bazel-disk-cache-${{ runner.os }}-${{ env.UPSTREAM_REF }}-
+            bazel-disk-cache-${{ runner.os }}-${{ env.UPSTREAM_REF }}-kite-profile-
 
       - name: Clone upstream Telegram iOS
         run: |
@@ -72,12 +71,13 @@ jobs:
           git -C "$RUNNER_TEMP/telegram-ios" submodule sync --recursive
           git -C "$RUNNER_TEMP/telegram-ios" submodule update --init --recursive --jobs 8
 
-      - name: Apply KiteGrams patch
+      - name: Apply KiteGrams mods
         run: |
           set -euxo pipefail
           # Invoked through bash on purpose: files added over the GitHub contents
           # API land as mode 100644, so the shebang alone is not enough.
-          bash "$GITHUB_WORKSPACE/scripts/apply_kitegrams_mods.sh" "$RUNNER_TEMP/telegram-ios"
+          bash "$GITHUB_WORKSPACE/scripts/apply_kitegrams_profile_mods.sh" "$RUNNER_TEMP/telegram-ios"
+          python3 "$GITHUB_WORKSPACE/scripts/patch_wallet_nft_ios.py" "$RUNNER_TEMP/telegram-ios"
 
       - name: Bake in the server RSA public key
         run: |
@@ -91,7 +91,7 @@ jobs:
           #
           # If the server RSA identity is ever regenerated (mode "generated", or
           # the key file deleted), refresh config/kitegrams-server-rsa-public.pem and
-          # rebuild — otherwise no client can authenticate any more.
+          # rebuild вЂ” otherwise no client can authenticate any more.
           python3 "$GITHUB_WORKSPACE/scripts/apply_rsa_key.py" \
             "$RUNNER_TEMP/telegram-ios" \
             "$GITHUB_WORKSPACE/config/kitegrams-server-rsa-public.pem"
@@ -175,7 +175,7 @@ jobs:
           # current pin) and two of our builds cannot be told apart on the device.
           # Shift it into our own range so each iteration is identifiable in
           # Settings -> General -> iPhone Storage.
-          KITEGRAMS_BUILD_BASE=900000
+          KITEGRAMS_BUILD_BASE=910000
           BUILD_NUMBER="$((KITEGRAMS_BUILD_BASE + COMMIT_COUNT + BUILD_NUMBER_OFFSET))"
           BAZEL_CACHE_DIR="$RUNNER_TEMP/bazel-disk-cache"
           mkdir -p "$BAZEL_CACHE_DIR"
@@ -302,14 +302,10 @@ jobs:
           new_bundle = os.environ["CUSTOM_BUNDLE_ID"]
           new_scheme = os.environ["CUSTOM_URL_SCHEME"]
 
-          # Put the build number where a human can actually see it. iOS shows
-          # CFBundleDisplayName in Settings, but for the version it only ever
-          # shows CFBundleShortVersionString -- so every build of ours reported
-          # "12.9.2" and there was no way to tell an old install from a new one
-          # before the app was running. That ambiguity cost two rounds of
-          # "did the new build actually get installed?".
-          build_number = os.environ.get("BUILD_NUMBER", "").strip()
-          display_name = ("%s %s" % (app_name, build_number)).strip() if build_number else app_name
+          # Home-screen name: just the brand, no build number. The number used
+          # to be appended here ("KiteGrams 947380"), which the user asked to
+          # remove. Build identity stays in CFBundleVersion / release notes.
+          display_name = app_name
 
           def transform(value):
               if isinstance(value, str):
@@ -357,6 +353,11 @@ jobs:
 
           PY
 
+          # Replace the stock Telegram icon with the KiteGrams logo. Must run
+          # after the plist rewrite above (it also edits Info.plist) and before
+          # slim_ipa.sh / re-zipping.
+          python3 "$GITHUB_WORKSPACE/scripts/replace_kite_icon.py" "$WORK_DIR" "$GITHUB_WORKSPACE/assets/kitegrams-logo.png"
+
           bash "$GITHUB_WORKSPACE/scripts/slim_ipa.sh" "$WORK_DIR"
 
           # Strip every signature artefact so the archive is honestly unsigned and
@@ -379,6 +380,31 @@ jobs:
           else
             echo "note: no dSYM archive produced; crash logs will be unreadable" >&2
             find "$SOURCE_DIR/build" -name '*.dSYM' -maxdepth 4 2>/dev/null || true
+          fi
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v13.3-kite-profile-build${{ env.BUILD_NUMBER }}"
+          IPA="${{ runner.temp }}/artifacts/KiteGrams-unsigned.ipa"
+          DSYM="${{ runner.temp }}/artifacts/Telegram.DSYMs.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            if [[ -f "$DSYM" ]]; then
+              gh release upload "$TAG" "$DSYM" --clobber
+            fi
+          else
+            # No --verify-tag: gh creates the tag itself when it is missing.
+            ARGS=(
+              --title "KiteGrams 13.3 (Profile v2) build ${{ env.BUILD_NUMBER }}"
+              --notes "Unsigned arm64 IPA. Profile v2 from Telegram iOS 13.3, KiteGrams branding, GRAM transfers with 2FA and wallet gift collections. Sideload with Sideloadly/AltStore."
+            )
+            if [[ -f "$DSYM" ]]; then
+              ARGS+=("$DSYM")
+            fi
+            gh release create "$TAG" "$IPA" "${ARGS[@]}"
           fi
 
       - name: Upload IPA artifact
