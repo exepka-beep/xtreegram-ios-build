@@ -77,7 +77,6 @@ jobs:
           # Invoked through bash on purpose: files added over the GitHub contents
           # API land as mode 100644, so the shebang alone is not enough.
           bash "$GITHUB_WORKSPACE/scripts/apply_kitegrams_profile_mods.sh" "$RUNNER_TEMP/telegram-ios"
-          python3 "$GITHUB_WORKSPACE/scripts/patch_wallet_nft_ios.py" "$RUNNER_TEMP/telegram-ios"
 
       - name: Bake in the server RSA public key
         run: |
@@ -398,6 +397,7 @@ jobs:
           else
             # No --verify-tag: gh creates the tag itself when it is missing.
             ARGS=(
+              --target "$GITHUB_SHA"
               --title "KiteGrams 13.3 (Profile v2) build ${{ env.BUILD_NUMBER }}"
               --notes "Unsigned arm64 IPA. Profile v2 from Telegram iOS 13.3, KiteGrams branding, GRAM transfers with 2FA and wallet gift collections. Sideload with Sideloadly/AltStore."
             )
