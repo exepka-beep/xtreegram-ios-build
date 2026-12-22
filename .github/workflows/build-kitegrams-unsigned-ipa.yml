@@ -17,9 +17,33 @@ on:
   # Manual only on purpose: a single run costs 60-90 runner minutes, so it must
   # never start as a side effect of pushing a commit.
   workflow_dispatch:
+    inputs:
+      repackage_tag:
+        description: Existing KiteGrams release tag to repackage for Sideloadly
+        required: false
+        type: string
 
 jobs:
+  repackage:
+    if: inputs.repackage_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repackage and verify the IPA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.repackage_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v13\.3-kite-profile-build[0-9]+$ ]]
+          gh release download "$TAG" --pattern KiteGrams-unsigned.ipa
+          python3 scripts/store_ipa.py KiteGrams-unsigned.ipa KiteGrams-Sideloadly.ipa
+          sha256sum KiteGrams-Sideloadly.ipa > SHA256SUMS-Sideloadly.txt
+          gh release upload "$TAG" KiteGrams-Sideloadly.ipa SHA256SUMS-Sideloadly.txt
+
   build:
+    if: inputs.repackage_tag == ''
     # xcode-27 is the macOS 27 arm64 image. Its default Xcode is 27.1, exactly
     # what versions.json asks for in Telegram-iOS 13.3, so the selection step
     # keeps the image default and Bazel's SDK stays in sync with xcrun.
@@ -367,7 +391,7 @@ jobs:
           rm -f "$OUTPUT_DIR/KiteGrams-unsigned.ipa"
           (
             cd "$WORK_DIR"
-            /usr/bin/zip -q -r -y -9 "$OUTPUT_DIR/KiteGrams-unsigned.ipa" Payload
+            /usr/bin/zip -q -r -y -0 "$OUTPUT_DIR/KiteGrams-unsigned.ipa" Payload
           )
 
           # Make.py writes the symbol archive next to the IPA. Best effort: a
