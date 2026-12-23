@@ -198,7 +198,7 @@ jobs:
           # current pin) and two of our builds cannot be told apart on the device.
           # Shift it into our own range so each iteration is identifiable in
           # Settings -> General -> iPhone Storage.
-          KITEGRAMS_BUILD_BASE=910000
+          KITEGRAMS_BUILD_BASE=910001
           BUILD_NUMBER="$((KITEGRAMS_BUILD_BASE + COMMIT_COUNT + BUILD_NUMBER_OFFSET))"
           BAZEL_CACHE_DIR="$RUNNER_TEMP/bazel-disk-cache"
           mkdir -p "$BAZEL_CACHE_DIR"
@@ -423,7 +423,7 @@ jobs:
             ARGS=(
               --target "$GITHUB_SHA"
               --title "KiteGrams 13.3 (Profile v2) build ${{ env.BUILD_NUMBER }}"
-              --notes "Unsigned arm64 IPA. Profile v2 from Telegram iOS 13.3, KiteGrams branding, GRAM transfers with 2FA and wallet gift collections. Sideload with Sideloadly/AltStore."
+              --notes "Unsigned arm64 IPA. Profile v2 from Telegram iOS 13.3, KiteGrams branding, GRAM transfers with 2FA and wallet gift collections, and configurable snowfall. Sideload with Sideloadly/AltStore."
             )
             if [[ -f "$DSYM" ]]; then
               ARGS+=("$DSYM")
