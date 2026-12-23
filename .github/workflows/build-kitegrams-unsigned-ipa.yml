@@ -103,6 +103,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/apply_kitegrams_profile_mods.sh" "$RUNNER_TEMP/telegram-ios"
           python3 "$GITHUB_WORKSPACE/scripts/patch_kite_wallet_domains.py" "$RUNNER_TEMP/telegram-ios"
           python3 "$GITHUB_WORKSPACE/scripts/patch_kite_links.py" "$RUNNER_TEMP/telegram-ios"
+          python3 "$GITHUB_WORKSPACE/scripts/patch_kite_wallet_return.py" "$RUNNER_TEMP/telegram-ios"
 
       - name: Bake in the server RSA public key
         run: |
