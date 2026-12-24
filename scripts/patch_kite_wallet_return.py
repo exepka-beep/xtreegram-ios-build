@@ -51,7 +51,7 @@ patch(wallet, [
                 context: context,
                 present: { [weak controller] alert in controller?.present(alert, in: .window(.root)) },
                 operation: { password -> Signal<Bool, WalletContext.WalletError> in
-                    return context.engine.payments.returnLocalWalletGift(slug: slug, password: password)
+                    let operation = context.engine.payments.returnLocalWalletGift(slug: slug, password: password)
                     |> mapError { error -> WalletContext.WalletError in
                         switch error {
                         case .requestPassword: return .requestPassword
@@ -62,8 +62,14 @@ patch(wallet, [
                         default: return .unavailable
                         }
                     }
-                    |> map { _ -> Bool in false }
-                    |> then(.single(true))
+                    return Signal { subscriber in
+                        return operation.start(error: { error in
+                            subscriber.putError(error)
+                        }, completed: {
+                            subscriber.putNext(true)
+                            subscriber.putCompletion()
+                        })
+                    }
                 },
                 next: { [weak self, weak controller] _ in
                     self?.returningWalletGift = false
