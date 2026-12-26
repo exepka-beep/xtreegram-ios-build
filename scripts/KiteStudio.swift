@@ -15,7 +15,7 @@ private final class KiteProfileStudio: NSObject {
     deinit { refresh?.invalidate() }
 
     func place(id: Int64, host: UIView, background: UIView, title: UIView, original: UIView,
-               text: String, frame: CGRect, status: CGRect, avatar: CGRect, show: Bool, edit: Bool) {
+               text: String, frame: CGRect, status: CGRect, avatar: CGRect, headerHeight: CGFloat, show: Bool, edit: Bool) {
         if ring.superview == nil {
             for v: UIView in [ring,ribbon,mark,tag,button] { host.addSubview(v) }
             background.addSubview(cover)
@@ -23,7 +23,7 @@ private final class KiteProfileStudio: NSObject {
             cover.contentMode = .scaleAspectFill
             cover.alpha = 0.8
             background.layer.insertSublayer(backdrop, below: cover.layer)
-            button.setTitle("✦ Дизайн", for: .normal)
+            button.setTitle("Оформление", for: .normal)
             button.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
             button.addTarget(self, action: #selector(launch), for: .touchUpInside)
             for v: UIView in [button, tag] {
@@ -58,7 +58,7 @@ private final class KiteProfileStudio: NSObject {
         visible = show && id > 0
         nick = text
         button.isHidden = !edit || !visible
-        button.frame = CGRect(x: max(8, host.bounds.width-104), y: avatar.midY-16, width: 90, height: 32)
+        button.frame = CGRect(x: max(8, host.bounds.width-113), y: avatar.midY-16, width: 102, height: 32)
         ring.frame = avatar.insetBy(dx: -avatar.width*0.125, dy: -avatar.height*0.125)
         ribbon.frame = frame.insetBy(dx: -34, dy: -5)
         mark.frame = CGRect(x: max(4,frame.minX-27), y: frame.midY-10,width: 20,height: 20)
@@ -66,8 +66,9 @@ private final class KiteProfileStudio: NSObject {
         tag.frame = CGRect(x:left,y:status.midY-9,width:max(0,min(160,host.bounds.width-left-9)),height:18)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        cover.frame = background.bounds
-        backdrop.frame = background.bounds
+        let visibleHeight = max(0, headerHeight + 3)
+        cover.frame = CGRect(x: 0, y: background.bounds.maxY - visibleHeight, width: background.bounds.width, height: visibleHeight)
+        backdrop.frame = cover.frame
         ink.frame = CGRect(x: -frame.width/2, y: -frame.height/2, width: frame.width, height: frame.height)
         mask.frame = ink.bounds
         mask.text = nick
@@ -127,7 +128,7 @@ private final class KiteProfileStudio: NSObject {
         updateVisibility()
     }
 
-    private func fetch() {
+    func fetch() {
         let id = owner
         guard id > 0, let url = URL(string:"https://kitegrams.duckdns.org/studio/profile/\(id)") else { return }
         URLSession.shared.dataTask(with:url) { [weak self] bytes,_,_ in

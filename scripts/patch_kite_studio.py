@@ -13,18 +13,26 @@ def edit(file, *pairs):
 
 ui = root / "submodules/TelegramUI/Components"
 profile, wallet = Path(__file__).with_name("KiteStudio.swift").read_text(encoding="utf-8").split("// WALLET_MODULE")
+profile += "\n" + Path(__file__).with_name("KiteEditor.swift").read_text(encoding="utf-8")
 header = ui / "PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift"
 edit(header,
     ("final class PeerInfoHeaderNode: ASDisplayNode {","final class PeerInfoHeaderNode: ASDisplayNode {\n    private let kiteStudio = KiteProfileStudio()"),
     ("        return resolvedHeight", r"""        if let peer, case .user = peer {
             let studioId = peer.id.toInt64()
             self.kiteStudio.open = { [weak self] in
-                self?.context.sharedContext.applicationBindings.openUrl("https://kitegrams.duckdns.org/studio/?id=\(studioId)")
+                guard let self, var controller = self.view.window?.rootViewController else { return }
+                while let presented = controller.presentedViewController { controller = presented }
+                if #available(iOS 13.0, *) {
+                    let editor = KiteEditor(context: self.context, name: titleStringText) { [weak self] in
+                        self?.kiteStudio.fetch()
+                    }
+                    controller.present(UINavigationController(rootViewController: editor), animated: true)
+                }
             }
             self.kiteStudio.place(id: studioId, host: self.view, background: self.backgroundBannerView,
                 title: self.titleNodeContainer.view, original: self.titleNode.view,
                 text: titleStringText, frame: rawTitleFrame.offsetBy(dx: 0, dy: titleOffset),
-                status: rawSubtitleFrame.offsetBy(dx: 0, dy: titleOffset), avatar: apparentAvatarFrame,
+                status: rawSubtitleFrame.offsetBy(dx: 0, dy: titleOffset), avatar: apparentAvatarFrame, headerHeight: apparentBackgroundHeight,
                 show: !self.isAvatarExpanded && !state.isEditing && !isSearching && titleCollapseFraction < 0.2 && !isMediaOnly,
                 edit: peer.id == self.context.account.peerId && (self.isSettings || self.isMyProfile))
         }
