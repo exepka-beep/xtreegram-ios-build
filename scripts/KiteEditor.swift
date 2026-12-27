@@ -4,11 +4,11 @@
 private final class KiteEditor: UIViewController, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     private let accountContext: AccountContext
     private let displayName: String
-    private let didSave: () -> Void
-    private let hero = UIView(), picture = UIImageView(), circle = UILabel(), ornament = UIImageView(), frameArt = UIImageView(), badge = UIImageView(), nickname = UILabel(), subtitle = UILabel()
+    private let didSave: ([String:Any]) -> Void
+    private let hero = UIView(), picture = UIImageView(), circle = UILabel(), ornament = UIImageView(), frameArt = UIImageView(), nickname = UILabel(), subtitle = UILabel()
     private let back = CAGradientLayer(), ink = CAGradientLayer()
     private let demo = UILabel()
-    private let choices = UISegmentedControl(items:["Аватар","Имя","Фон","Значок","Карта"])
+    private let choices = UISegmentedControl(items:["Аватар","Имя","Фон","Карта"])
     private let secondary = UISegmentedControl(items:["Рамки","Градиент"])
     private let bannerButton = UIButton(type:.system), pass = UIButton(type:.system), applyButton = UIButton(type:.system)
     private let gallery = UIScrollView()
@@ -16,7 +16,7 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
     private var network: Disposable?
     private var loaded=false, waiting=false, paid=false, all=false
     private var items=[[String:String]](), owned=Set<String>(), selected=[String:String]()
-    private var revision=0, label=""
+    private var revision=0
     private var bannerURL="", changed=false, original:UIImage?, zoom:CGFloat=1, center=CGPoint(x:0.5,y:0.5)
     private var imageURLs=[ObjectIdentifier:String]()
     private var tiles=[UIButton]()
@@ -24,14 +24,14 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
     private static let cache=NSCache<NSString,UIImage>()
     private var kind:String {
         let i=choices.selectedSegmentIndex
-        return i==1 && secondary.selectedSegmentIndex==1 ? "gradient" : ["avatar","name","background","badge","wallet"][max(0,i)]
+        return i==1 && secondary.selectedSegmentIndex==1 ? "gradient" : ["avatar","name","background","wallet"][max(0,i)]
     }
     private var locked:String? {
         return selected[kind].flatMap { allowed($0) ? nil : $0 } ?? selected.values.first(where:{ !self.allowed($0) })
     }
     private func allowed(_ code:String)->Bool { return code.isEmpty || all || owned.contains(code) }
 
-    init(context:AccountContext, name:String, saved:@escaping ()->Void) {
+    init(context:AccountContext, name:String, saved:@escaping ([String:Any])->Void) {
         self.accountContext=context
         self.displayName=name
         self.didSave=saved
@@ -48,7 +48,7 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
         for child:UIView in [hero,bannerButton,pass,choices,secondary,gallery,applyButton,activity] {view.addSubview(child)}
         hero.layer.addSublayer(back)
         hero.clipsToBounds=true
-        for child:UIView in [picture,circle,ornament,frameArt,nickname,badge,subtitle,demo] {hero.addSubview(child)}
+        for child:UIView in [picture,circle,ornament,frameArt,nickname,subtitle,demo] {hero.addSubview(child)}
         picture.contentMode = .scaleAspectFill
         picture.clipsToBounds=true
         circle.backgroundColor = .systemBlue
@@ -59,6 +59,7 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
         circle.layer.cornerRadius=36
         nickname.font = .systemFont(ofSize:21,weight:.semibold)
         nickname.text=displayName
+        nickname.lineBreakMode = .byTruncatingTail
         hero.layer.addSublayer(ink)
         subtitle.font = .systemFont(ofSize:13)
         subtitle.adjustsFontSizeToFitWidth=true
@@ -99,13 +100,12 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
         hero.frame=CGRect(x:0,y:inset.top,width:w,height:h)
         back.frame=hero.bounds
         picture.frame=hero.bounds
-        let cy=h*0.36
+        let cy=max(53,h*0.36)
         circle.frame=CGRect(x:w/2-36,y:cy-36,width:72,height:72)
-        ornament.frame=circle.frame.insetBy(dx:-10,dy:-10)
-        let tw=min(w-104,max(48,nickname.intrinsicContentSize.width+2))
+        ornament.frame=KiteFrameLayout.avatar(circle.frame,value("avatar"))
+        let tw=min(w-122,max(30,nickname.intrinsicContentSize.width+2))
         nickname.frame=CGRect(x:(w-tw)/2,y:cy+49,width:tw,height:26)
-        frameArt.frame=nickname.frame.insetBy(dx:-44,dy:-4)
-        badge.frame=CGRect(x:nickname.frame.minX-24,y:nickname.frame.midY-10,width:20,height:20)
+        frameArt.frame=KiteFrameLayout.ribbonRect(nickname.frame,width:w,height:38)
         ink.frame=nickname.frame
         ink.mask?.frame=ink.bounds
         subtitle.frame=CGRect(x:16,y:nickname.frame.maxY+3,width:w-32,height:18)
@@ -171,7 +171,6 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
             self.items=d["list"] as? [[String:String]] ?? []
             self.owned=Set(d["owned"] as? [String] ?? [])
             let style=d["style"] as? [String:Any]
-            self.label=style?["tag"] as? String ?? ""
             if !preserve{
                 self.selected=d["selected"] as? [String:String] ?? [:]
                 self.revision=d["revision"] as? Int ?? 0
@@ -189,16 +188,17 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
     }
     private func image(_ target:UIImageView,_ link:String?) {
         let key=ObjectIdentifier(target)
+        if imageURLs[key]==link && target.image != nil && link != nil {return}
         imageURLs[key]=link
         target.image=nil
         guard let link,link.hasPrefix("https://kitegrams.duckdns.org/studio/"),let url=URL(string:link) else{return}
-        if let img=Self.cache.object(forKey:link as NSString){target.image=img;return}
+        if let img=Self.cache.object(forKey:link as NSString){target.image = target === frameArt ? KiteFrameLayout.ribbon(img) : img;return}
         URLSession.shared.dataTask(with:url){[weak self,weak target] bytes,_,_ in
             guard let bytes,bytes.count<1500000,let pic=UIImage(data:bytes) else{return}
             DispatchQueue.main.async{
                 guard let self,let target,self.imageURLs[key]==link else{return}
                 Self.cache.setObject(pic,forKey:link as NSString)
-                target.image=pic
+                target.image = target === self.frameArt ? KiteFrameLayout.ribbon(pic) : pic
             }
         }.resume()
     }
@@ -226,7 +226,7 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
     private func preview(){
         let card=kind=="wallet"
         demo.isHidden = !card
-        for v:UIView in [circle,ornament,nickname,badge,frameArt,subtitle,picture]{v.isHidden=card}
+        for v:UIView in [circle,ornament,nickname,frameArt,subtitle,picture]{v.isHidden=card}
         ink.isHidden=card
         if card{
             demo.layer.sublayers?.filter{$0.name=="demo"}.forEach{$0.removeFromSuperlayer()}
@@ -235,7 +235,8 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
             paint(g,value("wallet") ?? "#188aff,#0054e6")
             demo.layer.insertSublayer(g,at:0)
         }
-        image(ornament,value("avatar"));image(frameArt,value("name"));image(badge,value("badge"))
+        ornament.frame=KiteFrameLayout.avatar(circle.frame,value("avatar"))
+        image(ornament,value("avatar"));image(frameArt,value("name"))
         if changed{imageURLs[ObjectIdentifier(picture)]=nil;picture.image=original == nil ? nil:crop()}
         else{image(picture,bannerURL)}
         let hasPhoto=original != nil || (!changed && !bannerURL.isEmpty)
@@ -247,7 +248,7 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
         ink.mask=mask.layer
         nickname.textColor=ink.colors != nil ? .clear:(colored ? .white:.label)
         subtitle.textColor=colored ? .white:.secondaryLabel
-        subtitle.text=label.isEmpty ? "в сети":"в сети  ·  "+label
+        subtitle.text="в сети"
         bannerButton.setTitle(hasPhoto ? "Изменить баннер":"Установить баннер бесплатно",for:.normal)
         applyButton.setTitle(locked==nil ? "Применить":"Открыть за 99 ⭐",for:.normal)
     }
@@ -313,10 +314,24 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
         if let code=locked{buy(code);return}
         var body:[String:Any]=["op":"save","revision":revision,"selected":selected]
         if changed {
-            if original != nil,let data=crop().jpegData(compressionQuality:0.83){body["banner"]=data.base64EncodedString()}
-            else{body["banner"]=NSNull()}
+            if original != nil {
+                let image=crop()
+                var jpeg: Data?
+                for q: CGFloat in [0.83,0.70,0.56,0.42] {
+                    if let data=image.jpegData(compressionQuality:q),data.count<430000 {
+                        jpeg=data
+                        break
+                    }
+                }
+                guard let jpeg else { notice("Выбери другое фото");return }
+                body["banner"]=jpeg.base64EncodedString()
+            } else {body["banner"]=NSNull()}
         }
-        call(body){[weak self] _ in self?.didSave();self?.closeSheet()}
+        call(body){[weak self] response in
+            guard let self,let style=response["style"] as? [String:Any] else{return}
+            self.didSave(style)
+            self.closeSheet()
+        }
     }
     @objc private func choosePhoto(){
         let options=UIAlertController(title:"Баннер профиля",message:"Перемести фото и измени масштаб двумя пальцами.",preferredStyle:.actionSheet)
@@ -338,6 +353,7 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
     func imagePickerController(_ picker:UIImagePickerController,didFinishPickingMediaWithInfo info:[UIImagePickerController.InfoKey:Any]){
         picker.dismiss(animated:true)
         guard let photo=info[.originalImage] as? UIImage else{return}
+        if !all { selected=selected.filter { self.allowed($0.value) } }
         original=photo;changed=true;zoom=1;center=CGPoint(x:0.5,y:0.5)
         selected["background"]=nil;choices.selectedSegmentIndex=2;rebuild()
     }
