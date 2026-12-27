@@ -203,7 +203,7 @@ jobs:
           # Shift it into our own range so each iteration is identifiable in
           # Settings -> General -> iPhone Storage.
           KITEGRAMS_BUILD_BASE=910001
-          BUILD_NUMBER="$((KITEGRAMS_BUILD_BASE + COMMIT_COUNT + BUILD_NUMBER_OFFSET))"
+          BUILD_NUMBER="$((KITEGRAMS_BUILD_BASE + COMMIT_COUNT + BUILD_NUMBER_OFFSET + GITHUB_RUN_NUMBER))"
           BAZEL_CACHE_DIR="$RUNNER_TEMP/bazel-disk-cache"
           mkdir -p "$BAZEL_CACHE_DIR"
 

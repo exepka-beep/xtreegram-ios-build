@@ -63,6 +63,96 @@ edit(header,
         return resolvedHeight"""))
 with header.open("a", encoding="utf-8") as f:
     f.write("\n"+profile)
+# Account settings use PeerInfoScreen, while the actual self and peer pages both
+# use ProfileScreen (Profile v2) with a different layout and its own scrolling.
+v2 = ui / "PeerInfo/ProfileScreen/Sources"
+helpers = profile.split("private final class KiteProfileStudio:",1)[0]
+gradient = "    private func gradient(" + profile.split("    private func gradient(",1)[1].split("    func showSaved",1)[0]
+studio_v2 = Path(__file__).with_name("KiteProfileV2.swift").read_text(encoding="utf-8")
+view = v2 / "ProfileHeaderView.swift"
+edit(view,
+    ("import Foundation\n", "import Foundation\nimport SwiftSignalKit\n"),
+    ("    let avatarContainer = ContextControllerSourceView()", """    let avatarContainer = ContextControllerSourceView()
+    let kite = KiteV2Studio()"""),
+    ("        self.addSubview(self.avatarContainer)", """        self.addSubview(self.avatarContainer)
+        self.addSubview(self.kite.ring)
+        self.addSubview(self.kite.ribbon)"""),
+    ("    static func nameLines(snapshot: ProfileSnapshot, maxWidth: CGFloat) -> ProfileNameLines {", """    func kiteNameLines(snapshot: ProfileSnapshot, width: CGFloat, band: CGFloat) -> ProfileNameLines {
+        guard self.kite.hasNameStyle else {
+            return ProfileHeaderView.nameLines(snapshot: snapshot, maxWidth: width)
+        }
+        let rooms = ProfileHeaderView.markRooms(snapshot)
+        let limit = max(24.0, min(width, band - (self.kite.hasFrame ? 122.0 : 32.0)) - rooms.left - rooms.right)
+        let attributes = ProfileHeaderView.nameAttributes(color: .white)
+        var title = snapshot.title
+        if ProfileHeaderView.measure(title, attributes: attributes) > limit {
+            var low = 0
+            var high = title.count
+            while low < high {
+                let middle = (low + high + 1) / 2
+                if ProfileHeaderView.measure(String(title.prefix(middle)) + "…", attributes: attributes) <= limit {
+                    low = middle
+                } else {
+                    high = middle - 1
+                }
+            }
+            title = String(title.prefix(low)) + "…"
+        }
+        return ProfileNameLines(lines: [.init(text: title, width: ProfileHeaderView.measure(title, attributes: attributes))])
+    }
+
+    static func nameLines(snapshot: ProfileSnapshot, maxWidth: CGFloat) -> ProfileNameLines {"""),
+    ("        var nameAccessibilityLabel = snapshot.title", """        self.kite.drawName(in: self.nameContent, label: self.nameLabels.first, line: nameLines.lines.first?.text ?? "")
+        var nameAccessibilityLabel = snapshot.title"""),
+    ("        let statusRest = rest.statusFrame", """        var decoratedBounds = self.nameContainer.frame
+        for icon in [self.verificationMark.view, self.statusMark.view, self.badge.view] {
+            if let icon, !icon.isHidden, icon.superview === self, icon.alpha > 0.05 {
+                decoratedBounds = decoratedBounds.union(icon.frame)
+            }
+        }
+        self.kite.place(avatar: self.avatarContainer, title: self.nameContainer, text: decoratedBounds,
+                        width: self.bounds.width, alpha: self.nameContent.alpha * searchAlpha,
+                        hidden: self.hidesTitleForSearch || self.hidesAvatarForPhoto || self.hidesAvatarForStories)
+        let statusRest = rest.statusFrame"""))
+with view.open("a", encoding="utf-8") as f:
+    f.write("\n" + helpers + "\n" + studio_v2.replace("    // KITE_GRADIENT", gradient.rstrip()) + "\n")
+
+screen = v2 / "ProfileScreenComponent.swift"
+edit(screen,
+    ("            self.scrollView.addSubview(self.photoView)", """            self.scrollView.addSubview(self.headerView.kite.banner)
+            self.headerView.kite.updated = { [weak self] in
+                self?.state?.updated(transition: .immediate)
+            }
+            self.scrollView.addSubview(self.photoView)"""),
+    ("            self.subscribeToStoriesIfNeeded(component: component)", """            self.headerView.kite.bind(context: component.context, peer: component.data?.peer)
+            self.subscribeToStoriesIfNeeded(component: component)"""),
+    ("if profileStartsExpanded(avatarInitiallyExpanded: controller.avatarInitiallyExpanded, hasPhoto: hasPhoto, fits: fits) {",
+     "if !self.headerView.kite.hasUser && profileStartsExpanded(avatarInitiallyExpanded: controller.avatarInitiallyExpanded, hasPhoto: hasPhoto, fits: fits) {"),
+    (r"let infoRowHeights = self.infoCardView.measure(rows: infoRows.map(\.row),", r"""var displayedRows = infoRows.map(\.row)
+                let kiteTags = self.headerView.kite.tags
+                if !kiteTags.isEmpty && !snapshot.isMediaOnly {
+                    let text = kiteTags.joined(separator: "  ·  ")
+                    let tagRow = ProfileInfoCardView.Row(
+                        id: "kiteProfileTags", label: "Теги",
+                        value: NSAttributedString(string: text, attributes: ProfileInfoCardView.valueAttributes(color: ProfileInfoCardView.Colors.textSentinels.value)),
+                        accessibilityLabel: "Теги, " + text
+                    )
+                    let insertion = displayedRows.firstIndex(where: { $0.id == "phone" }).map { $0 + 1 } ?? 0
+                    displayedRows.insert(tagRow, at: insertion)
+                }
+                let infoRowHeights = self.infoCardView.measure(rows: displayedRows,"""),
+    ("let nameLines = ProfileHeaderView.nameLines(snapshot: snapshot, maxWidth: profileHeaderLayout(input).nameMaxWidth)",
+     "let nameLines = self.headerView.kiteNameLines(snapshot: snapshot, width: profileHeaderLayout(input).nameMaxWidth, band: bandWidth)"),
+    ("                if let gradient, case let .colorful(backdrop) = look {\n                    let status = profileStatusColor(backdrop)", """                if self.headerView.kite.colored && !self.isEditing && !snapshot.isMediaOnly {
+                    colors = ProfileHeaderView.Colors(name: .white, status: UIColor(white: 1.0, alpha: 0.9), premiumBadge: .white, levelBackground: .white, levelForeground: .black, pillFill: UIColor(white: 0.0, alpha: 0.32), pillText: .white, pillIcon: .white)
+                    ink = .white
+                } else if let gradient, case let .colorful(backdrop) = look {
+                    let status = profileStatusColor(backdrop)"""),
+    ("                let bandMinY = layout.buttonFrames.map(\\.minY).min() ?? layout.contentBottom", """                let coverEnd = layout.leadingCardFrames.first?.minY ?? layout.cardFrame?.minY ?? layout.contentBottom
+                self.headerView.kite.layoutBackdrop(width: availableSize.width, height: coverEnd, hidden: self.isEditing || snapshot.isMediaOnly)
+                let bandMinY = layout.buttonFrames.map(\\.minY).min() ?? layout.contentBottom"""),
+    ("                self.headerView.isHidden = true", """                self.headerView.isHidden = true
+                self.headerView.kite.banner.isHidden = true"""))
 card = ui / "Wallet/WalletCardComponent/Sources/WalletCardComponent.swift"
 edit(card, ("private let foregroundView = UIControl()", """private let foregroundView = UIControl()
         private let kiteStudio = KiteWalletStudio()
