@@ -28,6 +28,57 @@ private enum KiteFrameLayout {
     }
 }
 
+// Load catalog artwork from the app. Use the existing authenticated connection for
+// uploaded frames and photos, with the public image endpoint as a fallback.
+private enum KiteImages {
+    static let cache = NSCache<NSString, UIImage>()
+    static let base = "https://kitegrams.duckdns.org/studio/"
+    static func load(_ url: String, context: AccountContext, done: @escaping (UIImage) -> Void) {
+        guard url.hasPrefix(base), let link = URL(string: url) else { return }
+        if let result = cache.object(forKey: url as NSString) { done(result); return }
+        let finish: (UIImage) -> Void = { image in
+            cache.setObject(image, forKey: url as NSString)
+            done(image)
+        }
+        let path = String(url.dropFirst(base.count))
+        if path.hasPrefix("art/"), link.pathExtension == "png",
+           let file = Bundle.main.url(forResource: link.deletingPathExtension().lastPathComponent,
+                                      withExtension: "png", subdirectory: "KiteStudio"),
+           let image = UIImage(contentsOfFile: file.path) {
+            finish(image)
+            return
+        }
+        let fallback: () -> Void = {
+            URLSession.shared.dataTask(with: link) { bytes, _, _ in
+                guard let bytes, bytes.count <= 1500000, let image = UIImage(data: bytes) else { return }
+                DispatchQueue.main.async { finish(image) }
+            }.resume()
+        }
+        part(path, context: context, bytes: Data(), done: finish, failed: fallback)
+    }
+
+    private static func part(_ path: String, context: AccountContext, bytes: Data,
+                             done: @escaping (UIImage) -> Void, failed: @escaping () -> Void) {
+        let payload: [String:Any] = ["op":"asset", "path":path, "offset":bytes.count]
+        guard let json = try? JSONSerialization.data(withJSONObject: payload),
+              let params = String(data: json, encoding: .utf8) else { failed(); return }
+        let signal = context.engine.messages.invokeBotCustomMethod(botId: context.account.peerId,
+            method: "kite.profile.studio.v1", params: params)
+        let _ = (signal |> deliverOnMainQueue).startStandalone(next: { value in
+            guard let reply = (try? JSONSerialization.jsonObject(with: Data(value.utf8))) as? [String:Any],
+                  let size = reply["size"] as? Int, size > 0, size <= 1500000,
+                  let encoded = reply["bytes"] as? String, let data = Data(base64Encoded: encoded),
+                  !data.isEmpty, data.count + bytes.count <= size else { failed(); return }
+            var result = bytes
+            result.append(data)
+            if result.count == size, let image = UIImage(data: result) { done(image) }
+            else if result.count < size && data.count == 300000 {
+                part(path, context: context, bytes: result, done: done, failed: failed)
+            } else { failed() }
+        }, error: { _ in failed() })
+    }
+}
+
 private final class KiteProfileStudio: NSObject {
     private var owner: Int64 = 0
     private var art = [String:String]()
@@ -157,15 +208,12 @@ private final class KiteProfileStudio: NSObject {
             if art[key] == url && view.image != nil { continue }
             art[key] = url
             view.image = nil
-            guard url.hasPrefix("https://kitegrams.duckdns.org/studio/"), let link = URL(string:url) else { continue }
-            URLSession.shared.dataTask(with: link) { [weak self,weak view] bytes,_,_ in
-                guard let bytes, bytes.count < 1500000, let image = UIImage(data: bytes) else { return }
-                DispatchQueue.main.async {
-                    guard let self, self.art[key] == url else { return }
-                    view?.image = key == "name" ? KiteFrameLayout.ribbon(image) : image
-                    self.updateVisibility()
-                }
-            }.resume()
+            guard let context else { continue }
+            KiteImages.load(url, context: context) { [weak self,weak view] image in
+                guard let self, self.art[key] == url else { return }
+                view?.image = key == "name" ? KiteFrameLayout.ribbon(image) : image
+                self.updateVisibility()
+            }
         }
         ring.frame = KiteFrameLayout.avatar(latestAvatar,art["avatar"])
         updateVisibility()

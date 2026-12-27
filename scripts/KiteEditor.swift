@@ -21,7 +21,6 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
     private var imageURLs=[ObjectIdentifier:String]()
     private var tiles=[UIButton]()
     private var cells=[[String:String]]()
-    private static let cache=NSCache<NSString,UIImage>()
     private var kind:String {
         let i=choices.selectedSegmentIndex
         return i==1 && secondary.selectedSegmentIndex==1 ? "gradient" : ["avatar","name","background","wallet"][max(0,i)]
@@ -191,16 +190,11 @@ private final class KiteEditor: UIViewController, UIImagePickerControllerDelegat
         if imageURLs[key]==link && target.image != nil && link != nil {return}
         imageURLs[key]=link
         target.image=nil
-        guard let link,link.hasPrefix("https://kitegrams.duckdns.org/studio/"),let url=URL(string:link) else{return}
-        if let img=Self.cache.object(forKey:link as NSString){target.image = target === frameArt ? KiteFrameLayout.ribbon(img) : img;return}
-        URLSession.shared.dataTask(with:url){[weak self,weak target] bytes,_,_ in
-            guard let bytes,bytes.count<1500000,let pic=UIImage(data:bytes) else{return}
-            DispatchQueue.main.async{
-                guard let self,let target,self.imageURLs[key]==link else{return}
-                Self.cache.setObject(pic,forKey:link as NSString)
-                target.image = target === self.frameArt ? KiteFrameLayout.ribbon(pic) : pic
-            }
-        }.resume()
+        guard let link else{return}
+        KiteImages.load(link, context: accountContext) { [weak self,weak target] image in
+            guard let self,let target,self.imageURLs[key]==link else{return}
+            target.image = target === self.frameArt ? KiteFrameLayout.ribbon(image) : image
+        }
     }
     private func paint(_ layer:CAGradientLayer,_ value:String?,animate:Bool=false){
         layer.removeAllAnimations()

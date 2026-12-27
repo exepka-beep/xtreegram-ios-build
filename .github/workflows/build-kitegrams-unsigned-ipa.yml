@@ -386,6 +386,20 @@ jobs:
           python3 "$GITHUB_WORKSPACE/scripts/replace_kite_icon.py" "$WORK_DIR" "$GITHUB_WORKSPACE/assets/kitegrams-logo.png"
 
           bash "$GITHUB_WORKSPACE/scripts/slim_ipa.sh" "$WORK_DIR"
+          python3 - "$WORK_DIR/Payload" "$GITHUB_WORKSPACE/assets/studio" <<'PY'
+          import sys, shutil
+          from pathlib import Path
+          app, = Path(sys.argv[1]).glob('*.app')
+          folder = app/'KiteStudio'
+          folder.mkdir(exist_ok=True)
+          assets = list(Path(sys.argv[2]).glob('*.png'))
+          assert len(assets)==41
+          for asset in assets:
+              dest = folder/asset.name
+              shutil.copyfile(asset,dest)
+              assert dest.read_bytes()==asset.read_bytes()
+          print("Copied 35 avatar frames and 6 name frames into the app bundle")
+          PY
 
           # Strip every signature artefact so the archive is honestly unsigned and
           # Sideloadly/AltStore can re-sign it with the installer's own Apple ID.
