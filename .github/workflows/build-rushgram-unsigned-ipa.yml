@@ -15,17 +15,13 @@ name: Build RushGram Unsigned IPA
 
 on:
   push:
-    branches: [rushgram-ios]
+    branches: [rushgram-ios-macos26]
   workflow_dispatch:
 
 jobs:
   build:
-    # xcode-27 is the macOS 27 arm64 image. Its default Xcode is 27.1, exactly
-    # what versions.json asks for in Telegram-iOS 13.3, so the selection step
-    # keeps the image default and Bazel's SDK stays in sync with xcrun.
-    # Do not move this back to macos-26: that image tops out at Xcode 26.x and
-    # cannot compile the 13.3 toolchain.
-    runs-on: xcode-27
+    # Compatibility build on the alternate Apple Silicon pool.
+    runs-on: macos-26
     timeout-minutes: 720
     env:
       # Pinned upstream commit (Telegram 13.3, Profile v2). The RushGram scripts
@@ -59,9 +55,9 @@ jobs:
           path: ${{ runner.temp }}/bazel-disk-cache
           # Keyed on the pinned upstream ref, not on github.sha: every run builds
           # the very same source, so a per-commit key would never restore anything.
-          key: bazel-disk-cache-${{ runner.os }}-${{ env.UPSTREAM_REF }}-xero-v1
+          key: bazel-disk-cache-${{ runner.os }}-${{ env.UPSTREAM_REF }}-rush-xc26-v1
           restore-keys: |
-            bazel-disk-cache-${{ runner.os }}-${{ env.UPSTREAM_REF }}-xero-
+            bazel-disk-cache-${{ runner.os }}-${{ env.UPSTREAM_REF }}-rush-xc26-
 
       - name: Clone upstream Telegram iOS
         run: |
@@ -100,8 +96,17 @@ jobs:
         run: |
           set -euxo pipefail
           SOURCE_DIR="$RUNNER_TEMP/telegram-ios"
-          XCODE_VERSION=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["xcode"])' "$SOURCE_DIR/versions.json")
+          XCODE_VERSION="$(xcodebuild -version | awk '/^Xcode/{print $2}')"
           XCODE_MAJOR="${XCODE_VERSION%%.*}"
+          test "$XCODE_MAJOR" = "26"
+          export XCODE_VERSION
+          python3 - "$SOURCE_DIR/versions.json" <<'PY'
+          import json, os, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          data = json.loads(path.read_text())
+          data.update(xcode=os.environ["XCODE_VERSION"], deploy_xcode=os.environ["XCODE_VERSION"], macos="26")
+          path.write_text(json.dumps(data, indent=4))
+          PY
           DEFAULT_XCODE="/Applications/Xcode.app/Contents/Developer"
           DEFAULT_VERSION=""
           if [[ -d "$DEFAULT_XCODE" ]]; then
